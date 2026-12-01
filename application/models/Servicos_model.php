@@ -17,8 +17,10 @@ class Servicos_model extends CI_Model
         $this->db->order_by('idServicos', 'desc');
         $this->db->limit($perpage, $start);
         if ($where) {
+            $this->db->group_start();
             $this->db->like('nome', $where);
             $this->db->or_like('descricao', $where);
+            $this->db->group_end();
         }
 
         $query = $this->db->get();

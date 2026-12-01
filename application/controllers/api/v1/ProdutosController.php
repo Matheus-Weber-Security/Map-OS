@@ -184,6 +184,13 @@ class ProdutosController extends REST_Controller
             ], REST_Controller::HTTP_BAD_REQUEST);
         }
 
+        if (! is_numeric($id) || ! $this->produtos_model->getById((int) $id)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Produto não encontrado.',
+            ], REST_Controller::HTTP_NOT_FOUND);
+        }
+
         $this->produtos_model->delete('produtos_os', 'produtos_id', $id);
         $this->produtos_model->delete('itens_de_vendas', 'produtos_id', $id);
 

@@ -23,8 +23,11 @@ class ClientLoginController extends REST_Controller
         header('Content-Type: application/json');
         
         $_POST = (array) json_decode(file_get_contents('php://input'), true);
-        $email = $this->input->post('email', true);
+        $email = trim((string) $this->input->post('email', true));
         $password = $this->input->post('password', true);
+        $empresaSolicitada = is_scalar($this->input->post('empresa_id', true)) && ctype_digit((string) $this->input->post('empresa_id', true))
+            ? (int) $this->input->post('empresa_id', true)
+            : 0;
 
         $ip = $this->input->ip_address();
 
@@ -41,21 +44,47 @@ class ClientLoginController extends REST_Controller
             return;
         }
 
-        $cliente = $this->check_credentials($email);
+        $contas = $this->check_credentials($email, $empresaSolicitada > 0 ? $empresaSolicitada : null);
+
+        $contasAutenticadas = [];
+        $teveInativaComSenhaValida = false;
+        if ($contas === []) {
+            senhaConfere((string) $password, null);
+        } else {
+            foreach ($contas as $c) {
+                if (senhaConfere((string) $password, $c->senha ?? null)) {
+                    if (! empty($c->ativo)) {
+                        $contasAutenticadas[] = $c;
+                    } else {
+                        $teveInativaComSenhaValida = true;
+                    }
+                }
+            }
+        }
 
         // Mesma resposta para e-mail inexistente e senha errada: "Usuário não
         // encontrado" revelava quais e-mails possuem cadastro.
-        $senhaConfere = senhaConfere((string) $password, $cliente->senha ?? null);
-        if (!$cliente || !$senhaConfere) {
+        if ($contasAutenticadas === []) {
+            if ($teveInativaComSenhaValida) {
+                $this->limite_login->registrarSucesso('cliente', $email);
+                $this->response([
+                    'status' => false,
+                    'message' => 'Seu cadastro nesta empresa está inativo. Entre em contato com a assistência para mais informações.',
+                ], REST_Controller::HTTP_FORBIDDEN);
+
+                return;
+            }
+
             $this->limite_login->registrarFalha('cliente', $email, $ip);
             $this->response([
                 'status' => false,
-                'message' => 'Os dados de acesso estão incorretos.'
-                ], REST_Controller::HTTP_UNAUTHORIZED);
+                'message' => 'Os dados de acesso estão incorretos.',
+            ], REST_Controller::HTTP_UNAUTHORIZED);
 
             return;
         }
 
+        $cliente = $contasAutenticadas[0];
         $this->limite_login->registrarSucesso('cliente', $email);
 
         $tokenData = [
@@ -69,7 +98,13 @@ class ClientLoginController extends REST_Controller
 
         $result = [
             'access_token' => $this->authorization_token->generateToken($tokenData),
+            'empresa_id' => (int) ($cliente->empresa_id ?? 1),
         ];
+
+        if ($empresaSolicitada <= 0 && count($contasAutenticadas) > 1) {
+            $idsAutorizados = array_map(static fn ($c) => (int) $c->idClientes, $contasAutenticadas);
+            $result['empresas'] = $this->Conecte_model->getEmpresasDoCliente($email, null, $idsAutorizados);
+        }
 
         $this->load->model('Audit_model');
         $log_data = [
@@ -88,11 +123,17 @@ class ClientLoginController extends REST_Controller
         ], REST_Controller::HTTP_OK);
     }
 
-    private function check_credentials($email)
+    /**
+     * @return list<object>
+     */
+    private function check_credentials($email, ?int $empresaId = null): array
     {
         $this->db->where('email', $email);
-        $this->db->limit(1);
+        if ($empresaId !== null && $empresaId > 0 && $this->db->field_exists('empresa_id', 'clientes')) {
+            $this->db->where('empresa_id', $empresaId);
+        }
+        $this->db->order_by('idClientes', 'desc');
 
-        return $this->db->get('clientes')->row();
+        return $this->db->get('clientes')->result();
     }
 }

@@ -533,7 +533,13 @@ class SaasPaymentService
 
                 case 'gerencianet':
                     $clientId = trim((string) ($formaConfig['client_id'] ?? $formaConfig['efi_client_id'] ?? ''));
+                    if (empty($clientId) && ! empty($_ENV['PAYMENT_GATEWAYS_EFI_CREDENTIAIS_CLIENT_ID'])) {
+                        $clientId = trim((string) $_ENV['PAYMENT_GATEWAYS_EFI_CREDENTIAIS_CLIENT_ID']);
+                    }
                     $clientSecret = trim((string) ($formaConfig['client_secret'] ?? $formaConfig['efi_client_secret'] ?? ''));
+                    if (empty($clientSecret) && ! empty($_ENV['PAYMENT_GATEWAYS_EFI_CREDENTIAIS_CLIENT_SECRET'])) {
+                        $clientSecret = trim((string) $_ENV['PAYMENT_GATEWAYS_EFI_CREDENTIAIS_CLIENT_SECRET']);
+                    }
                     if (empty($clientId) || empty($clientSecret)) {
                         return 'pendente';
                     }
@@ -542,6 +548,9 @@ class SaasPaymentService
                     $sandbox = ($ambienteConfig === 'homologacao') || (! empty($formaConfig['sandbox']));
                     $isCartao = strtoupper((string) ($assinatura->forma_pagamento ?? '')) === 'CARTAO_CREDITO';
                     $certPath = trim((string) ($formaConfig['certificado'] ?? $formaConfig['efi_certificado'] ?? ''));
+                    if (empty($certPath) && ! empty($_ENV['PAYMENT_GATEWAYS_EFI_CERTIFICATE'])) {
+                        $certPath = trim((string) $_ENV['PAYMENT_GATEWAYS_EFI_CERTIFICATE']);
+                    }
 
                     if (! $isCartao && (empty($certPath) || ! file_exists($certPath))) {
                         return 'pendente';

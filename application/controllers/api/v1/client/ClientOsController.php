@@ -52,7 +52,7 @@ class ClientOsController extends REST_Controller
     {
         $clientLogged = $this->logged_client();
         if (! $id) {
-            $config['per_page'] = $this->CI->db->get_where('configuracoes', ['config' => 'per_page'])->row_object()->valor;
+            $config['per_page'] = (int) ($this->getConfig('per_page') ?: 10);
             $this->pagination->initialize($config);
             $data['results'] = $this->Conecte_model->getOs('os', '*', '', $config['per_page'], $this->uri->segment(3), '', '', $this->logged_client()->usuario->idClientes);
         
@@ -68,8 +68,8 @@ class ClientOsController extends REST_Controller
         $osId = (int) $id;
 
         $emitente = $this->mapos_model->getEmitente();
-        $pixConfig = $this->CI->db->get_where('configuracoes', ['config' => 'pix_key'])->row();
-        $data['pix_key'] = !empty($emitente->pix_key) ? (string) $emitente->pix_key : (string) ($pixConfig->valor ?? '');
+        $pixKeyConfig = (string) ($this->getConfig('pix_key') ?? '');
+        $data['pix_key'] = !empty($emitente->pix_key) ? (string) $emitente->pix_key : $pixKeyConfig;
         $data['result'] = $this->os_model->getById($osId);
         if (empty($data['result'])) {
             $this->response([

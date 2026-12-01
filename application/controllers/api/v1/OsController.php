@@ -161,10 +161,31 @@ class OsController extends REST_Controller
             $dataFinal = date('Y-m-d');
         }
 
+        $clienteIdPost = (int) $this->post('clientes_id', true);
+        $usuarioIdPost = (int) $this->post('usuarios_id', true);
+        if (! $this->os_model->existe('clientes', 'idClientes', $clienteIdPost, true)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Cliente não encontrado ou inativo.',
+            ], REST_Controller::HTTP_BAD_REQUEST);
+        }
+        if (! $this->os_model->existe('usuarios', 'idUsuarios', $usuarioIdPost, true)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Usuário responsável não encontrado ou inativo.',
+            ], REST_Controller::HTTP_BAD_REQUEST);
+        }
+        if ($termoGarantiaId !== null && $termoGarantiaId !== '' && ! $this->os_model->existe('garantias', 'idGarantias', (int) $termoGarantiaId)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Termo de garantia não encontrado.',
+            ], REST_Controller::HTTP_BAD_REQUEST);
+        }
+
         $data = [
             'dataInicial' => $dataInicial,
-            'clientes_id' => $this->post('clientes_id', true),
-            'usuarios_id' => $this->post('usuarios_id', true),
+            'clientes_id' => $clienteIdPost,
+            'usuarios_id' => $usuarioIdPost,
             'dataFinal' => $dataFinal,
             'garantia' => $this->post('garantia', true),
             'garantias_id' => $termoGarantiaId,
@@ -283,10 +304,31 @@ class OsController extends REST_Controller
             $dataFinal = date('Y-m-d');
         }
 
+        $clienteIdPut = (int) $this->put('clientes_id', true);
+        $usuarioIdPut = (int) $this->put('usuarios_id', true);
+        if (! $this->os_model->existe('clientes', 'idClientes', $clienteIdPut, false)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Cliente não encontrado.',
+            ], REST_Controller::HTTP_BAD_REQUEST);
+        }
+        if (! $this->os_model->existe('usuarios', 'idUsuarios', $usuarioIdPut, false)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Usuário responsável não encontrado.',
+            ], REST_Controller::HTTP_BAD_REQUEST);
+        }
+        if ($termoGarantiaId !== null && $termoGarantiaId !== '' && ! $this->os_model->existe('garantias', 'idGarantias', (int) $termoGarantiaId)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Termo de garantia não encontrado.',
+            ], REST_Controller::HTTP_BAD_REQUEST);
+        }
+
         $data = [
             'dataInicial' => $dataInicial,
-            'clientes_id' => $this->put('clientes_id', true),
-            'usuarios_id' => $this->put('usuarios_id', true),
+            'clientes_id' => $clienteIdPut,
+            'usuarios_id' => $usuarioIdPut,
             'dataFinal' => $dataFinal,
             'garantia' => $this->put('garantia', true),
             'garantias_id' => $termoGarantiaId,
@@ -917,6 +959,13 @@ class OsController extends REST_Controller
             ], REST_Controller::HTTP_UNAUTHORIZED);
         }
 
+        if (! is_numeric($id) || ! $this->os_model->getById((int) $id)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Ordem de serviço não encontrada.',
+            ], REST_Controller::HTTP_NOT_FOUND);
+        }
+
         $anexo = is_numeric($idAnexo) ? $this->os_model->getAnexoDaOs((int) $id, (int) $idAnexo) : null;
         $arquivo = $anexo ? armazenamentoArquivoDoAnexo($anexo, $this->get('miniatura') !== null) : null;
 
@@ -1045,6 +1094,8 @@ class OsController extends REST_Controller
                 'message' => 'Você não está autorizado a Editar OS!',
             ], REST_Controller::HTTP_UNAUTHORIZED);
         }
+
+        $this->osParaEditar($id, 'OS Faturada/Cancelada não pode ser alterada.');
 
         if (is_numeric($id) && is_numeric($idAnexo) && ($file = $this->os_model->getAnexoDaOs((int) $id, (int) $idAnexo))) {
             // Só apaga o que está dentro de STORAGE_PATH (ou da pasta antiga de anexos).

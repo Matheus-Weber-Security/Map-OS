@@ -205,7 +205,10 @@ if (! function_exists('vendaTokenPublico')) {
         $id = (int) ($venda->idVendas ?? 0);
         $clienteId = (int) ($venda->clientes_id ?? 0);
         $empresaId = (int) ($venda->empresa_id ?? 1);
-        $segredo = config_item('encryption_key') ?: 'nexus_ticket_venda_token_secret';
+        $segredo = trim((string) config_item('encryption_key'));
+        if (function_exists('chaveInsegura') ? chaveInsegura($segredo, 'enter_encryption_key') : ($segredo === '' || $segredo === 'enter_encryption_key')) {
+            throw new \RuntimeException('APP_ENCRYPTION_KEY não configurada para geração de tokens públicos.');
+        }
 
         return substr(hash_hmac('sha256', "venda:{$id}:{$clienteId}:{$empresaId}", $segredo), 0, 32);
     }

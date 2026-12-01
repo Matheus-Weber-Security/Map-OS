@@ -2435,7 +2435,26 @@ abstract class REST_Controller extends CI_Controller
         $this->CI = &get_instance();
         $this->CI->load->database();
 
-        return $this->CI->db->get_where('configuracoes', ['config' => $config])->row_object()->valor;
+        $empresaId = function_exists('empresa_ativa_id') ? empresa_ativa_id() : 1;
+        if ($this->CI->db->field_exists('empresa_id', 'configuracoes')) {
+            $row = $this->CI->db->get_where('configuracoes', ['config' => $config, 'empresa_id' => $empresaId])->row_object();
+            if ($row) {
+                return $row->valor;
+            }
+            $sensivel = str_starts_with((string) $config, 'EMAIL_')
+                || str_starts_with((string) $config, 'PAYMENT_GATEWAYS_')
+                || str_starts_with((string) $config, 'API_')
+                || $config === 'pix_key';
+            if ($empresaId > 1 && ! $sensivel) {
+                $padrao = $this->CI->db->get_where('configuracoes', ['config' => $config, 'empresa_id' => 1])->row_object();
+
+                return $padrao->valor ?? null;
+            }
+
+            return null;
+        }
+
+        return $this->CI->db->get_where('configuracoes', ['config' => $config])->row_object()->valor ?? null;
     }
 
     public function log_app($task, $nome_usuario = '')

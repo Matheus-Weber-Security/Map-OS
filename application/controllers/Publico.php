@@ -33,14 +33,18 @@ class Publico extends CI_Controller
             show_404();
         }
 
-        $tokenEsperado = osTokenPublico($os);
-        if (! hash_equals($tokenEsperado, $token)) {
-            // Compatibilidade com links gerados anteriormente na listagem onde empresa_id não estava no SELECT (fallback para 1)
-            $osCompat = clone $os;
-            $osCompat->empresa_id = 1;
-            if (! hash_equals(osTokenPublico($osCompat), $token)) {
-                show_error('Acesso não autorizado ou link inválido.', 403, 'Acesso Negado');
+        try {
+            $tokenEsperado = osTokenPublico($os);
+            if (! hash_equals($tokenEsperado, $token)) {
+                // Compatibilidade com links gerados anteriormente na listagem onde empresa_id não estava no SELECT (fallback para 1)
+                $osCompat = clone $os;
+                $osCompat->empresa_id = 1;
+                if (! hash_equals(osTokenPublico($osCompat), $token)) {
+                    show_error('Acesso não autorizado ou link inválido.', 403, 'Acesso Negado');
+                }
             }
+        } catch (\RuntimeException $e) {
+            show_error('Serviço indisponível: chave de segurança não configurada.', 500, 'Erro de Configuração');
         }
 
         $empresaId = (int) ($os->empresa_id ?? 1);
@@ -56,19 +60,13 @@ class Publico extends CI_Controller
         $configuration['control_2vias'] = $configuration['control_2vias'] ?? 0;
         $configuration['pix_key'] = $configuration['pix_key'] ?? '';
 
-        // Carrega emitente da empresa
-        $emitente = null;
-        if ($this->db->table_exists('emitente')) {
-            $emitente = $this->db->where('empresa_id', $empresaId)->get('emitente', 1)->row();
-        }
-        if (! $emitente) {
-            $emitente = $this->Mapos_model->getEmitente();
-        }
+        // Carrega emitente da empresa (sem fallback cruzado para empresa 1 quando tenant > 1)
+        $emitente = $this->Mapos_model->getEmitente($empresaId);
 
         $this->data['result'] = $os;
-        $this->data['produtos'] = $this->Os_model->getProdutos($id);
-        $this->data['servicos'] = $this->Os_model->getServicos($id);
-        $this->data['anexos'] = $this->Os_model->getAnexos($id);
+        $this->data['produtos'] = $this->Os_model->getProdutos($id, $empresaId);
+        $this->data['servicos'] = $this->Os_model->getServicos($id, $empresaId);
+        $this->data['anexos'] = $this->Os_model->getAnexos($id, $empresaId);
         $this->data['emitente'] = $emitente;
         $this->data['configuration'] = $configuration;
         $this->data['publico'] = true;
@@ -79,7 +77,7 @@ class Publico extends CI_Controller
         $pixKey = $emitente->pix_key ?? ($configuration['pix_key'] ?? '');
         $configuration['pix_key'] = $pixKey;
         if (! empty($pixKey)) {
-            $this->data['qrCode'] = $this->Os_model->getQrCode($id, $pixKey, $emitente);
+            $this->data['qrCode'] = $this->Os_model->getQrCode($id, $pixKey, $emitente, $empresaId);
             $this->data['chaveFormatada'] = $this->formatarChavePix($pixKey);
         }
 
@@ -119,14 +117,18 @@ class Publico extends CI_Controller
             show_404();
         }
 
-        $tokenEsperado = vendaTokenPublico($venda);
-        if (! hash_equals($tokenEsperado, $token)) {
-            // Compatibilidade com links gerados anteriormente onde empresa_id não estava no SELECT (fallback para 1)
-            $vendaCompat = clone $venda;
-            $vendaCompat->empresa_id = 1;
-            if (! hash_equals(vendaTokenPublico($vendaCompat), $token)) {
-                show_error('Acesso não autorizado ou link inválido.', 403, 'Acesso Negado');
+        try {
+            $tokenEsperado = vendaTokenPublico($venda);
+            if (! hash_equals($tokenEsperado, $token)) {
+                // Compatibilidade com links gerados anteriormente onde empresa_id não estava no SELECT (fallback para 1)
+                $vendaCompat = clone $venda;
+                $vendaCompat->empresa_id = 1;
+                if (! hash_equals(vendaTokenPublico($vendaCompat), $token)) {
+                    show_error('Acesso não autorizado ou link inválido.', 403, 'Acesso Negado');
+                }
             }
+        } catch (\RuntimeException $e) {
+            show_error('Serviço indisponível: chave de segurança não configurada.', 500, 'Erro de Configuração');
         }
 
         $empresaId = (int) ($venda->empresa_id ?? 1);
@@ -141,14 +143,8 @@ class Publico extends CI_Controller
         }
         $configuration['pix_key'] = $configuration['pix_key'] ?? '';
 
-        // Carrega emitente da empresa
-        $emitente = null;
-        if ($this->db->table_exists('emitente')) {
-            $emitente = $this->db->where('empresa_id', $empresaId)->get('emitente', 1)->row();
-        }
-        if (! $emitente) {
-            $emitente = $this->Mapos_model->getEmitente();
-        }
+        // Carrega emitente da empresa (sem fallback cruzado para empresa 1 quando tenant > 1)
+        $emitente = $this->Mapos_model->getEmitente($empresaId);
 
         $produtos = $this->Vendas_model->getProdutosPublico($id, $empresaId);
 

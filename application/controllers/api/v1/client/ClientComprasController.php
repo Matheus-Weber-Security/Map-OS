@@ -27,7 +27,7 @@ class ClientComprasController extends REST_Controller
         $clientLogged = $this->logged_client();
 
         if ($idVendas == '') {
-            $config['per_page'] = $this->CI->db->get_where('configuracoes', ['config' => 'per_page'])->row_object()->valor;
+            $config['per_page'] = (int) ($this->getConfig('per_page') ?: 10);
             $this->pagination->initialize($config);
 
             $compras = $this->Conecte_model->getCompras('vendas', '*', '', $config['per_page'], $this->uri->segment(3), '', '', $this->logged_client()->usuario->idClientes);
@@ -71,8 +71,8 @@ class ClientComprasController extends REST_Controller
         }
 
         $emitente = $this->mapos_model->getEmitente();
-        $pixConfig = $this->CI->db->get_where('configuracoes', ['config' => 'pix_key'])->row();
-        $pixKey = !empty($emitente->pix_key) ? (string) $emitente->pix_key : (string) ($pixConfig->valor ?? '');
+        $pixKeyConfig = (string) ($this->getConfig('pix_key') ?? '');
+        $pixKey = !empty($emitente->pix_key) ? (string) $emitente->pix_key : $pixKeyConfig;
         $qrCode = $this->os_model->getQrCode(
             $vendaId,
             $pixKey,

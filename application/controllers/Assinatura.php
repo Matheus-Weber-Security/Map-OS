@@ -170,17 +170,32 @@ class Assinatura extends MY_Controller
             $chargeId = $this->input->get('data_id') ?: ($dados['data']['id'] ?? ($dados['id'] ?? null));
             if ($chargeId) {
                 $assinatura = $this->db->where('charge_id', (string) $chargeId)->get('saas_assinaturas')->row();
-                if ($assinatura && $assinatura->status === 'pendente') {
+                if ($assinatura && $assinatura->status === 'pendente' && strtolower((string) ($assinatura->gateway ?? '')) === 'mercadopago') {
                     $this->saas_model->consultarStatusGateway($assinatura);
                 }
             }
         } elseif ($gateway === 'asaas') {
+            $tokenEsperado = trim((string) ($_ENV['SAAS_ASAAS_WEBHOOK_TOKEN'] ?? (getenv('SAAS_ASAAS_WEBHOOK_TOKEN') ?: '')));
+            if ($tokenEsperado === '') {
+                $forma = $this->saas_model->getFormaPagamentoByCodigo('pix');
+                $tokenEsperado = trim((string) ($forma->config['webhook_token'] ?? ''));
+            }
+            if ($tokenEsperado !== '') {
+                $tokenRecebido = trim((string) $this->input->get_request_header('asaas-access-token', true));
+                if ($tokenRecebido === '' || ! hash_equals($tokenEsperado, $tokenRecebido)) {
+                    return $this->output
+                        ->set_status_header(401)
+                        ->set_content_type('application/json')
+                        ->set_output(json_encode(['status' => 'unauthorized']));
+                }
+            }
+
             $evento = $dados['event'] ?? '';
             $paymentId = $dados['payment']['id'] ?? null;
             if ($paymentId && in_array($evento, ['PAYMENT_RECEIVED', 'PAYMENT_CONFIRMED'], true)) {
                 $assinatura = $this->db->where('charge_id', (string) $paymentId)->get('saas_assinaturas')->row();
-                if ($assinatura && $assinatura->status === 'pendente') {
-                    $this->saas_model->confirmarPagamento((int) $assinatura->id);
+                if ($assinatura && $assinatura->status === 'pendente' && strtolower((string) ($assinatura->gateway ?? '')) === 'asaas') {
+                    $this->saas_model->consultarStatusGateway($assinatura);
                 }
             }
         } elseif ($gateway === 'gerencianet') {
@@ -190,8 +205,8 @@ class Assinatura extends MY_Controller
                     $txid = $pixItem['txid'] ?? '';
                     if ($txid) {
                         $assinatura = $this->db->where('txid', (string) $txid)->get('saas_assinaturas')->row();
-                        if ($assinatura && $assinatura->status === 'pendente') {
-                            $this->saas_model->confirmarPagamento((int) $assinatura->id);
+                        if ($assinatura && $assinatura->status === 'pendente' && strtolower((string) ($assinatura->gateway ?? '')) === 'gerencianet') {
+                            $this->saas_model->consultarStatusGateway($assinatura);
                         }
                     }
                 }

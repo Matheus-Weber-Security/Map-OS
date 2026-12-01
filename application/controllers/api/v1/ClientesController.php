@@ -196,6 +196,13 @@ class ClientesController extends REST_Controller
             ], REST_Controller::HTTP_BAD_REQUEST);
         }
 
+        if (! is_numeric($id) || ! $this->clientes_model->getById((int) $id)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Cliente não encontrado.',
+            ], REST_Controller::HTTP_NOT_FOUND);
+        }
+
         $os = $this->clientes_model->getAllOsByClient($id);
         if ($os != null) {
             $this->clientes_model->removeClientOs($os);

@@ -22,8 +22,8 @@ class Mine extends CI_Controller
 
     private const RECENTES = 5;
 
-    /** @var array<string, string>|null Cache de configuracoes(). */
-    private ?array $configuracoesLidas = null;
+    /** @var array<int, array<string, string>> Cache de configuracoes() indexado por empresa_id. */
+    private array $configuracoesLidas = [];
 
     public function __construct()
     {
@@ -56,10 +56,11 @@ class Mine extends CI_Controller
     {
         $this->clienteLogado();
         $email = (string) $this->session->userdata('cliente_email') ?: (string) $this->session->userdata('email');
-        $cliente = $this->Conecte_model->getDados();
-        $documento = $cliente ? $cliente->documento : null;
+        $autorizadosIds = $this->clientesAutorizadosSessao();
 
-        $empresas = $this->Conecte_model->getEmpresasDoCliente($email, $documento);
+        $empresas = $autorizadosIds !== null
+            ? $this->Conecte_model->getEmpresasDoCliente($email, null, $autorizadosIds)
+            : [];
 
         if (count($empresas) <= 1) {
             return redirect('mine/painel');
@@ -83,11 +84,15 @@ class Mine extends CI_Controller
         $idClienteAlvo = (int) $id;
         $email = (string) $this->session->userdata('cliente_email') ?: (string) $this->session->userdata('email');
 
-        if ($idClienteAlvo <= 0) {
+        $autorizadosIds = $this->clientesAutorizadosSessao();
+        if ($idClienteAlvo <= 0 || $autorizadosIds === null || ! in_array($idClienteAlvo, $autorizadosIds, true)) {
+            log_info("Tentativa não autorizada de trocar para o cliente {$idClienteAlvo} pelo e-mail {$email}");
+            $this->session->set_flashdata('error', 'Você não tem permissão para acessar esta oficina.');
+
             return redirect('mine/escolherEmpresa');
         }
 
-        // Validação de segurança: garante que a conta selecionada realmente pertence a este cliente
+        // Validação de segurança: garante que a conta selecionada realmente pertence a este cliente autenticado
         $cliente = $this->db
             ->where('idClientes', $idClienteAlvo)
             ->where('email', $email)
@@ -328,34 +333,48 @@ class Mine extends CI_Controller
             ->get('clientes')
             ->result();
 
-        $clienteAutenticado = null;
-        foreach ($contas as $c) {
-            if (senhaConfere((string) $password, $c->senha ?? null)) {
-                $clienteAutenticado = $c;
-                break;
+        $contasAutenticadas = [];
+        $teveInativaComSenhaValida = false;
+        if ($contas === []) {
+            senhaConfere((string) $password, null);
+        } else {
+            foreach ($contas as $c) {
+                if (senhaConfere((string) $password, $c->senha ?? null)) {
+                    if (! empty($c->ativo)) {
+                        $contasAutenticadas[] = $c;
+                    } else {
+                        $teveInativaComSenhaValida = true;
+                    }
+                }
             }
         }
 
-        if (! $clienteAutenticado) {
+        if ($contasAutenticadas === []) {
+            if ($teveInativaComSenhaValida) {
+                $this->limite_login->registrarSucesso('cliente', $email);
+                echo json_encode([
+                    'result' => false,
+                    'message' => 'Seu cadastro nesta empresa está inativo. Entre em contato com a assistência para mais informações.',
+                    'MAPOS_TOKEN' => $this->security->get_csrf_hash(),
+                ]);
+
+                return;
+            }
+
             $this->limite_login->registrarFalha('cliente', $email, $ip);
             echo json_encode(['result' => false, 'message' => 'Os dados de acesso estão incorretos.', 'MAPOS_TOKEN' => $this->security->get_csrf_hash()]);
 
             return;
         }
 
-        // Sincroniza a senha verificada para as demais contas do mesmo cliente
-        foreach ($contas as $c) {
-            if ($c->idClientes !== $clienteAutenticado->idClientes && ! senhaConfere((string) $password, $c->senha ?? null)) {
-                $this->db->where('idClientes', $c->idClientes)->update('clientes', ['senha' => $clienteAutenticado->senha]);
-            }
-        }
-
         $this->limite_login->registrarSucesso('cliente', $email);
 
         $this->session->sess_regenerate(true);
 
-        // Busca todas as empresas vinculadas a este cliente
-        $empresas = $this->Conecte_model->getEmpresasDoCliente($email, $clienteAutenticado->documento);
+        // Apenas contas ativas cuja senha confere efetivamente podem ser acessadas
+        $clientesAutorizadosIds = array_map(static fn ($c) => (int) $c->idClientes, $contasAutenticadas);
+        $clienteAutenticado = $contasAutenticadas[0];
+        $empresas = $this->Conecte_model->getEmpresasDoCliente($email, null, $clientesAutorizadosIds);
         $qtdEmpresas = count($empresas);
 
         if ($qtdEmpresas === 0) {
@@ -366,10 +385,6 @@ class Mine extends CI_Controller
             ]);
 
             return;
-        }
-
-        if (empty($clienteAutenticado->ativo)) {
-            $clienteAutenticado = $this->db->where('idClientes', $empresas[0]->cliente_id)->get('clientes')->row();
         }
 
         $empresaAtivaId = (int) ($clienteAutenticado->empresa_id ?: 1);
@@ -390,6 +405,7 @@ class Mine extends CI_Controller
             'empresa_nome' => $empresaAtivaNome,
             'conectado' => true,
             'isCliente' => true,
+            'clientes_autorizados_ids' => $clientesAutorizadosIds,
             'qtd_empresas_cliente' => $qtdEmpresas,
         ]);
 
@@ -453,18 +469,40 @@ class Mine extends CI_Controller
             // Trocar e-mail (o login) ou senha pede a senha atual (#2879): quem só
             // sequestrou a sessão não assume a conta de forma permanente.
             $dados = $erros === [] ? conecteDadosDoCliente($this->input->post(), false) : [];
-            if ($erros === [] && (strcasecmp((string) $dados['email'], (string) $cliente->email) !== 0 || ! empty($dados['senha'])) && ! senhaConfere((string) $this->input->post('senha_atual'), (string) $cliente->senha)) {
+            $emailAlterado = $erros === [] && strcasecmp((string) $dados['email'], (string) $cliente->email) !== 0;
+            if ($erros === [] && ($emailAlterado || ! empty($dados['senha'])) && ! senhaConfere((string) $this->input->post('senha_atual'), (string) $cliente->senha)) {
                 $erros['senha_atual'] = 'Para trocar o e-mail ou a senha, informe a sua senha atual.';
+            }
+
+            // Impede assumir e-mail ou documento já cadastrado em outra empresa
+            if ($erros === [] && $emailAlterado && $this->clienteExisteEmOutraEmpresa((string) $dados['email'], null, $idCliente)) {
+                $erros['email'] = 'Este e-mail não pode ser usado. Informe outro.';
+            }
+            if ($erros === [] && ! empty($dados['documento']) && (string) $dados['documento'] !== (string) $cliente->documento) {
+                if ($this->documentoExisteParaOutroEmail((string) $dados['documento'], (string) $cliente->email, $idCliente)) {
+                    $erros['documento'] = 'Este CPF ou CNPJ não pode ser usado. Confira o número ou fale com a assistência.';
+                }
             }
 
             if ($erros === []) {
                 if ($this->Conecte_model->edit('clientes', $dados, 'idClientes', $idCliente)) {
-                    // Sincroniza a nova senha nas demais contas se a senha foi alterada
-                    if (! empty($dados['senha'])) {
-                        $this->db
-                            ->where('email', $cliente->email)
-                            ->where('idClientes !=', $idCliente)
-                            ->update('clientes', ['senha' => $dados['senha']]);
+                    $autorizadosIds = $this->clientesAutorizadosSessao() ?? [$idCliente];
+
+                    if ($emailAlterado) {
+                        $this->session->set_userdata([
+                            'cliente_email' => $dados['email'],
+                            'clientes_autorizados_ids' => [$idCliente],
+                            'qtd_empresas_cliente' => 1,
+                        ]);
+                    } elseif (! empty($dados['senha']) && count($autorizadosIds) > 1) {
+                        // Sincroniza apenas entre as contas já autenticadas nesta sessão
+                        $outrosAutorizados = array_values(array_filter($autorizadosIds, static fn (int $id) => $id !== $idCliente));
+                        if ($outrosAutorizados !== []) {
+                            $this->db
+                                ->where('email', $cliente->email)
+                                ->where_in('idClientes', $outrosAutorizados)
+                                ->update('clientes', ['senha' => $dados['senha']]);
+                        }
                     }
 
                     $this->session->set_userdata(['nome' => $dados['nomeCliente'], 'email' => $dados['email']]);
@@ -787,6 +825,16 @@ class Mine extends CI_Controller
                 $erros['captcha'] = 'Os caracteres não conferem com a imagem. Digite os da imagem nova.';
             }
 
+            $emailCadastro = trim((string) $this->input->post('email'));
+            if (! isset($erros['email']) && $emailCadastro !== '' && $this->clienteExisteEmOutraEmpresa($emailCadastro, null)) {
+                $erros['email'] = 'Este e-mail já tem cadastro. Entre com ele ou recupere a senha.';
+            }
+
+            $docCadastro = trim((string) $this->input->post('documento'));
+            if (! isset($erros['documento']) && $docCadastro !== '' && $this->clienteExisteEmOutraEmpresa(null, $docCadastro)) {
+                $erros['documento'] = 'Este CPF ou CNPJ já tem cadastro. Entre com o e-mail dele ou recupere a senha.';
+            }
+
             if ($erros === []) {
                 $dados = conecteDadosDoCliente($this->input->post(), true) + ['dataCadastro' => date('Y-m-d')];
                 $id = $this->clientes_model->add('clientes', $dados);
@@ -976,14 +1024,101 @@ class Mine extends CI_Controller
      */
     private function configuracoes(): array
     {
-        if ($this->configuracoesLidas === null) {
-            $this->configuracoesLidas = ['app_name' => (string) $this->config->item('app_name')];
-            foreach ($this->db->get('configuracoes')->result() as $linha) {
-                $this->configuracoesLidas[$linha->config] = (string) $linha->valor;
+        $empresaId = (int) ($this->session->userdata('empresa_id') ?: 1);
+        if ($empresaId <= 0) {
+            $empresaId = 1;
+        }
+
+        if (! isset($this->configuracoesLidas[$empresaId])) {
+            $configs = ['app_name' => (string) $this->config->item('app_name')];
+            if ($this->db->field_exists('empresa_id', 'configuracoes')) {
+                foreach ($this->db->where('empresa_id', 1)->get('configuracoes')->result() as $linha) {
+                    if ($empresaId > 1 && $this->isConfigSensivel((string) $linha->config)) {
+                        continue;
+                    }
+                    $configs[$linha->config] = (string) $linha->valor;
+                }
+                if ($empresaId > 1) {
+                    foreach ($this->db->where('empresa_id', $empresaId)->get('configuracoes')->result() as $linha) {
+                        $configs[$linha->config] = (string) $linha->valor;
+                    }
+                }
+            } else {
+                foreach ($this->db->get('configuracoes')->result() as $linha) {
+                    $configs[$linha->config] = (string) $linha->valor;
+                }
+            }
+            $this->configuracoesLidas[$empresaId] = $configs;
+        }
+
+        return $this->configuracoesLidas[$empresaId];
+    }
+
+    private function isConfigSensivel(string $key): bool
+    {
+        return str_starts_with($key, 'EMAIL_')
+            || str_starts_with($key, 'PAYMENT_GATEWAYS_')
+            || str_starts_with($key, 'API_')
+            || $key === 'pix_key';
+    }
+
+    /**
+     * IDs da tabela `clientes` efetivamente autenticados por senha na sessão.
+     *
+     * @return list<int>|null
+     */
+    private function clientesAutorizadosSessao(): ?array
+    {
+        $ids = $this->session->userdata('clientes_autorizados_ids');
+        if (! is_array($ids) || $ids === []) {
+            return null;
+        }
+
+        return array_values(array_filter(array_map('intval', $ids), static fn (int $id) => $id > 0));
+    }
+
+    private function clienteExisteEmOutraEmpresa(?string $email, ?string $documento, ?int $excetoId = null): bool
+    {
+        if ($email !== null && $email !== '') {
+            $this->db->where('email', $email);
+            if ($excetoId !== null) {
+                $this->db->where('idClientes !=', $excetoId);
+            }
+            if ($this->db->count_all_results('clientes') > 0) {
+                return true;
             }
         }
 
-        return $this->configuracoesLidas;
+        if ($documento !== null && $documento !== '') {
+            $limpo = preg_replace('/\D/', '', $documento);
+            $this->db->group_start()->where('documento', $documento);
+            if ($limpo !== '') {
+                $this->db->or_where('REPLACE(REPLACE(REPLACE(documento, ".", ""), "-", ""), "/", "") =', $limpo);
+            }
+            $this->db->group_end();
+            if ($excetoId !== null) {
+                $this->db->where('idClientes !=', $excetoId);
+            }
+            if ($this->db->count_all_results('clientes') > 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function documentoExisteParaOutroEmail(string $documento, string $emailAtual, int $excetoId): bool
+    {
+        $limpo = preg_replace('/\D/', '', $documento);
+        $this->db->group_start()->where('documento', $documento);
+        if ($limpo !== '') {
+            $this->db->or_where('REPLACE(REPLACE(REPLACE(documento, ".", ""), "-", ""), "/", "") =', $limpo);
+        }
+        $this->db->group_end();
+        $this->db->where('idClientes !=', $excetoId);
+        $this->db->where('email !=', $emailAtual);
+
+        return $this->db->count_all_results('clientes') > 0;
     }
 
     private function configuracao(string $nome): string
@@ -1013,10 +1148,13 @@ class Mine extends CI_Controller
             return (int) $usuario->usuarios_id;
         }
 
-        if ($this->db->field_exists('empresa_id', 'usuarios')) {
-            $this->db->where('empresa_id', $empresaId);
+        if ($this->db->table_exists('saas_empresa_usuarios')) {
+            $this->db->join('saas_empresa_usuarios', 'saas_empresa_usuarios.usuario_id = usuarios.idUsuarios');
+            $this->db->where('saas_empresa_usuarios.empresa_id', $empresaId);
+        } elseif ($this->db->field_exists('empresa_id', 'usuarios')) {
+            $this->db->where('usuarios.empresa_id', $empresaId);
         }
-        $usuario = $this->db->where('situacao', 1)->limit(1)->get('usuarios')->row();
+        $usuario = $this->db->where('usuarios.situacao', 1)->limit(1)->get('usuarios')->row();
 
         return $usuario ? (int) $usuario->idUsuarios : null;
     }
@@ -1123,8 +1261,10 @@ class Mine extends CI_Controller
         $this->load->model('mapos_model');
         $this->load->model('clientes_model', '', true);
 
-        $dados['emitente'] = $this->mapos_model->getEmitente();
-        $dados['cliente'] = $this->clientes_model->getById($idClientes);
+        $clienteRecuperacao = $this->db->where('idClientes', (int) $idClientes)->get('clientes', 1)->row();
+        $empresaCliente = (int) ($clienteRecuperacao->empresa_id ?? 1);
+        $dados['cliente'] = $clienteRecuperacao;
+        $dados['emitente'] = $this->mapos_model->getEmitente($empresaCliente);
         $dados['resets_de_senha'] = json_decode($token);
 
         $emitente = $dados['emitente'];

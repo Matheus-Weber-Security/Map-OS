@@ -827,7 +827,10 @@ if (! function_exists('osTokenPublico')) {
         $id = (int) ($os->idOs ?? 0);
         $clienteId = (int) ($os->clientes_id ?? 0);
         $empresaId = (int) ($os->empresa_id ?? 1);
-        $segredo = config_item('encryption_key') ?: 'nexus_ticket_os_token_secret';
+        $segredo = trim((string) config_item('encryption_key'));
+        if (function_exists('chaveInsegura') ? chaveInsegura($segredo, 'enter_encryption_key') : ($segredo === '' || $segredo === 'enter_encryption_key')) {
+            throw new \RuntimeException('APP_ENCRYPTION_KEY não configurada para geração de tokens públicos.');
+        }
 
         return substr(hash_hmac('sha256', "os:{$id}:{$clienteId}:{$empresaId}", $segredo), 0, 32);
     }

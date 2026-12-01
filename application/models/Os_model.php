@@ -46,8 +46,10 @@ class Os_model extends CI_Model
             if (array_key_exists('pesquisa', $where)) {
                 $this->db->select('idClientes');
                 $this->db->where('empresa_id', empresa_ativa_id());
+                $this->db->group_start();
                 $this->db->like('nomeCliente', $where['pesquisa']);
                 $this->db->or_like('documento', $where['pesquisa']);
+                $this->db->group_end();
                 $this->db->limit(25);
                 $clientes = $this->db->get('clientes')->result();
 
@@ -210,7 +212,7 @@ class Os_model extends CI_Model
      */
     public function faturaBaixada(int $idOs, ?int $idLancamento): bool
     {
-        $this->db->from('lancamentos')->where('baixado', 1)->group_start();
+        $this->db->from('lancamentos')->where('empresa_id', empresa_ativa_id())->where('baixado', 1)->group_start();
         if ($idLancamento) {
             $this->db->where('idLancamentos', $idLancamento)->or_where_in('descricao', osDescricoesDaFatura($idOs));
         } else {
@@ -222,13 +224,14 @@ class Os_model extends CI_Model
 
     public function excluirFatura(int $idOs, ?int $idLancamento): void
     {
+        $empresaId = empresa_ativa_id();
         if ($idLancamento) {
-            $this->db->where('idLancamentos', $idLancamento)->where('COALESCE(baixado, 0) = 0', null, false)->delete('lancamentos');
+            $this->db->where('idLancamentos', $idLancamento)->where('empresa_id', $empresaId)->where('COALESCE(baixado, 0) = 0', null, false)->delete('lancamentos');
         }
 
         // Pela descrição só saem lançamentos em aberto: um lançamento baixado com
         // texto igual (de outra origem) não pode sumir junto.
-        $this->db->where_in('descricao', osDescricoesDaFatura($idOs))->where('COALESCE(baixado, 0) = 0', null, false)->delete('lancamentos');
+        $this->db->where_in('descricao', osDescricoesDaFatura($idOs))->where('empresa_id', $empresaId)->where('COALESCE(baixado, 0) = 0', null, false)->delete('lancamentos');
     }
 
     public function getById($id)
@@ -273,7 +276,7 @@ class Os_model extends CI_Model
         return $this->db->get()->row();
     }
 
-    public function getProdutos($id = null)
+    public function getProdutos($id = null, ?int $empresaId = null)
     {
         $this->db->select('produtos_os.*, produtos.*');
         $this->db->from('produtos_os');
@@ -281,13 +284,13 @@ class Os_model extends CI_Model
         $this->db->join('os', 'os.idOs = produtos_os.os_id');
         $this->db->where('produtos_os.os_id', $id);
         if ($this->db->field_exists('empresa_id', 'os')) {
-            $this->db->where('os.empresa_id', empresa_ativa_id());
+            $this->db->where('os.empresa_id', $empresaId ?? empresa_ativa_id());
         }
 
         return $this->db->get()->result();
     }
 
-    public function getServicos($id = null)
+    public function getServicos($id = null, ?int $empresaId = null)
     {
         $this->db->select('servicos_os.*, servicos.nome, servicos.preco as precoVenda');
         $this->db->from('servicos_os');
@@ -295,7 +298,7 @@ class Os_model extends CI_Model
         $this->db->join('os', 'os.idOs = servicos_os.os_id');
         $this->db->where('servicos_os.os_id', $id);
         if ($this->db->field_exists('empresa_id', 'os')) {
-            $this->db->where('os.empresa_id', empresa_ativa_id());
+            $this->db->where('os.empresa_id', $empresaId ?? empresa_ativa_id());
         }
 
         return $this->db->get()->result();
@@ -551,14 +554,14 @@ class Os_model extends CI_Model
         return $this->db->insert('anexos');
     }
 
-    public function getAnexos($os)
+    public function getAnexos($os, ?int $empresaId = null)
     {
         $this->db->select('anexos.*');
         $this->db->from('anexos');
         $this->db->join('os', 'os.idOs = anexos.os_id');
         $this->db->where('anexos.os_id', $os);
         if ($this->db->field_exists('empresa_id', 'os')) {
-            $this->db->where('os.empresa_id', empresa_ativa_id());
+            $this->db->where('os.empresa_id', $empresaId ?? empresa_ativa_id());
         }
 
         return $this->db->get()->result();
@@ -590,25 +593,28 @@ class Os_model extends CI_Model
         return $this->db->get()->result();
     }
 
-    public function valorTotalOS($id = null)
+    public function valorTotalOS($id = null, ?int $empresaId = null)
     {
         $totalServico = 0;
         $totalProdutos = 0;
         $valorDesconto = 0;
         $descontoItens = 0;
-        if ($servicos = $this->getServicos($id)) {
+        if ($servicos = $this->getServicos($id, $empresaId)) {
             foreach ($servicos as $s) {
                 $totalServico = $totalServico + osValorDoItem($s);
             }
             $descontoItens += osDescontoDosItens($servicos);
         }
-        if ($produtos = $this->getProdutos($id)) {
+        if ($produtos = $this->getProdutos($id, $empresaId)) {
             foreach ($produtos as $p) {
                 $totalProdutos = $totalProdutos + $p->subTotal;
             }
             $descontoItens += osDescontoDosItens($produtos);
         }
-        if ($valorDescontoBD = ($this->getById($id) ?: $this->getByIdPublico($id))) {
+        $valorDescontoBD = $empresaId !== null
+            ? $this->db->select('valor_desconto')->where('idOs', (int) $id)->where('empresa_id', $empresaId)->get('os', 1)->row()
+            : $this->getById($id);
+        if ($valorDescontoBD) {
             $valorDesconto = $valorDescontoBD->valor_desconto;
         }
 
@@ -632,9 +638,9 @@ class Os_model extends CI_Model
         return true;
     }
 
-    public function getQrCode($id, $pixKey, $emitente)
+    public function getQrCode($id, $pixKey, $emitente, ?int $empresaId = null)
     {
-        return $this->pix($id, $pixKey, $emitente)?->getQRCode();
+        return $this->pix($id, $pixKey, $emitente, $empresaId)?->getQRCode();
     }
 
     /**
@@ -642,22 +648,22 @@ class Os_model extends CI_Model
      * getQrCode() carrega. Na v4 a tela decodificava a imagem do QR no
      * navegador (jsQR, do rawgit) para obter este texto.
      */
-    public function getPixPayload($id, $pixKey, $emitente): ?string
+    public function getPixPayload($id, $pixKey, $emitente, ?int $empresaId = null): ?string
     {
-        return $this->pix($id, $pixKey, $emitente)?->getPixCode();
+        return $this->pix($id, $pixKey, $emitente, $empresaId)?->getPixCode();
     }
 
     /**
      * PIX estático com o total da OS (com o desconto, quando houver); null sem
      * chave, sem emitente ou com total zerado.
      */
-    private function pix($id, $pixKey, $emitente): ?StaticPayload
+    private function pix($id, $pixKey, $emitente, ?int $empresaId = null): ?StaticPayload
     {
         if (empty($id) || empty($pixKey) || empty($emitente)) {
             return null;
         }
 
-        $result = $this->valorTotalOS($id);
+        $result = $this->valorTotalOS($id, $empresaId);
         $amount = $result['valor_desconto'] != 0 ? round(floatval($result['valor_desconto']), 2) : round(floatval($result['totalServico'] + $result['totalProdutos']), 2);
 
         if ($amount <= 0) {
@@ -700,25 +706,61 @@ class Os_model extends CI_Model
     /** Linha de produtos_os que pertence à OS, ou null. */
     public function getProdutoDaOs(int $idOs, int $idItem): ?object
     {
-        return $this->db->where('idProdutos_os', $idItem)->where('os_id', $idOs)->get('produtos_os', 1)->row() ?: null;
+        $this->db->select('produtos_os.*')
+            ->from('produtos_os')
+            ->join('os', 'os.idOs = produtos_os.os_id')
+            ->where('produtos_os.idProdutos_os', $idItem)
+            ->where('produtos_os.os_id', $idOs);
+        if ($this->db->field_exists('empresa_id', 'os')) {
+            $this->db->where('os.empresa_id', empresa_ativa_id());
+        }
+
+        return $this->db->limit(1)->get()->row() ?: null;
     }
 
     /** Linha de servicos_os que pertence à OS, ou null. */
     public function getServicoDaOs(int $idOs, int $idItem): ?object
     {
-        return $this->db->where('idServicos_os', $idItem)->where('os_id', $idOs)->get('servicos_os', 1)->row() ?: null;
+        $this->db->select('servicos_os.*')
+            ->from('servicos_os')
+            ->join('os', 'os.idOs = servicos_os.os_id')
+            ->where('servicos_os.idServicos_os', $idItem)
+            ->where('servicos_os.os_id', $idOs);
+        if ($this->db->field_exists('empresa_id', 'os')) {
+            $this->db->where('os.empresa_id', empresa_ativa_id());
+        }
+
+        return $this->db->limit(1)->get()->row() ?: null;
     }
 
     /** Anexo que pertence à OS, ou null. */
     public function getAnexoDaOs(int $idOs, int $idAnexo): ?object
     {
-        return $this->db->where('idAnexos', $idAnexo)->where('os_id', $idOs)->get('anexos', 1)->row() ?: null;
+        $this->db->select('anexos.*')
+            ->from('anexos')
+            ->join('os', 'os.idOs = anexos.os_id')
+            ->where('anexos.idAnexos', $idAnexo)
+            ->where('anexos.os_id', $idOs);
+        if ($this->db->field_exists('empresa_id', 'os')) {
+            $this->db->where('os.empresa_id', empresa_ativa_id());
+        }
+
+        return $this->db->limit(1)->get()->row() ?: null;
     }
 
     /** Anotação que pertence à OS, ou null. */
     public function getAnotacaoDaOs(int $idOs, int $idAnotacao): ?object
     {
-        return $this->db->where('idAnotacoes', $idAnotacao)->where('os_id', $idOs)->get('anotacoes_os', 1)->row() ?: null;
+        $this->db->select('anotacoes_os.*')
+            ->from('anotacoes_os')
+            ->join('os', 'os.idOs = anotacoes_os.os_id')
+            ->where('anotacoes_os.idAnotacoes', $idAnotacao)
+            ->where('anotacoes_os.os_id', $idOs);
+        if ($this->db->field_exists('empresa_id', 'os')) {
+            $this->db->where('os.empresa_id', empresa_ativa_id());
+        }
+
+        return $this->db->limit(1)->get()->row() ?: null;
     }
 
     /** Produto do cadastro (para conferir o id escolhido e o estoque), ou null. */

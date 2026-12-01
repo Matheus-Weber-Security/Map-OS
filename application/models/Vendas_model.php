@@ -330,7 +330,16 @@ class Vendas_model extends CI_Model
     /** Linha de itens_de_vendas que pertence à venda, ou null. */
     public function getProdutoDaVenda(int $idVenda, int $idItem): ?object
     {
-        return $this->db->where('idItens', $idItem)->where('vendas_id', $idVenda)->get('itens_de_vendas', 1)->row() ?: null;
+        $this->db->select('itens_de_vendas.*')
+            ->from('itens_de_vendas')
+            ->join('vendas', 'vendas.idVendas = itens_de_vendas.vendas_id')
+            ->where('itens_de_vendas.idItens', $idItem)
+            ->where('itens_de_vendas.vendas_id', $idVenda);
+        if ($this->db->field_exists('empresa_id', 'vendas')) {
+            $this->db->where('vendas.empresa_id', empresa_ativa_id());
+        }
+
+        return $this->db->limit(1)->get()->row() ?: null;
     }
 
     /** Produto do cadastro (para conferir o id escolhido e o estoque), ou null. */

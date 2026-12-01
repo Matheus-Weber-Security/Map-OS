@@ -212,14 +212,21 @@ class Conecte_model extends CI_Model
      * @param  string|null $documento
      * @return list<object>
      */
-    public function getEmpresasDoCliente(string $email, ?string $documento = null): array
+    /**
+     * Lista as empresas/oficinas vinculadas às contas autenticadas do cliente.
+     *
+     * @param  list<int>|null  $clientesAutorizadosIds
+     */
+    public function getEmpresasDoCliente(string $email, ?string $documento = null, ?array $clientesAutorizadosIds = null): array
     {
-        $this->db->group_start();
-        $this->db->where('email', $email);
-        if ($documento !== null && $documento !== '') {
-            $this->db->or_where('documento', $documento);
+        if ($clientesAutorizadosIds !== null) {
+            $ids = array_values(array_filter(array_map('intval', $clientesAutorizadosIds), static fn (int $id) => $id > 0));
+            if ($ids === []) {
+                return [];
+            }
+            $this->db->where_in('idClientes', $ids);
         }
-        $this->db->group_end();
+        $this->db->where('email', $email);
         $this->db->where('ativo', 1);
         $this->db->order_by('idClientes', 'desc');
 
@@ -254,18 +261,25 @@ class Conecte_model extends CI_Model
             $logo = $emitente->url_logo ?? '';
 
             // Contagem de OS em andamento desta empresa para este cliente
+            $this->db->where('clientes_id', $c->idClientes);
+            if ($this->db->field_exists('empresa_id', 'os')) {
+                $this->db->where('empresa_id', $empresaId);
+            }
             $osAndamento = $this->db
-                ->where('clientes_id', $c->idClientes)
                 ->where_not_in('status', ['Finalizado', 'Cancelado', 'Faturado'])
                 ->count_all_results('os');
 
-            $totalOs = $this->db
-                ->where('clientes_id', $c->idClientes)
-                ->count_all_results('os');
+            $this->db->where('clientes_id', $c->idClientes);
+            if ($this->db->field_exists('empresa_id', 'os')) {
+                $this->db->where('empresa_id', $empresaId);
+            }
+            $totalOs = $this->db->count_all_results('os');
 
-            $totalCompras = $this->db
-                ->where('clientes_id', $c->idClientes)
-                ->count_all_results('vendas');
+            $this->db->where('clientes_id', $c->idClientes);
+            if ($this->db->field_exists('empresa_id', 'vendas')) {
+                $this->db->where('empresa_id', $empresaId);
+            }
+            $totalCompras = $this->db->count_all_results('vendas');
 
             $empresas[] = (object) [
                 'cliente_id' => (int) $c->idClientes,

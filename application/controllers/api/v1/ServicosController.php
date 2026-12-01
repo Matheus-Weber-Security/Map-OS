@@ -168,6 +168,13 @@ class ServicosController extends REST_Controller
             ], REST_Controller::HTTP_BAD_REQUEST);
         }
 
+        if (! is_numeric($id) || ! $this->servicos_model->getById((int) $id)) {
+            $this->response([
+                'status' => false,
+                'message' => 'Serviço não encontrado.',
+            ], REST_Controller::HTTP_NOT_FOUND);
+        }
+
         $this->servicos_model->delete('servicos_os', 'servicos_id', $id);
 
         if ($this->servicos_model->delete('servicos', 'idServicos', $id)) {
