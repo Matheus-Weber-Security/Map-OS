@@ -81,6 +81,7 @@ $config['permissions_map'] = [
         'gerenciar' => 'vCliente',
         'adicionar' => 'aCliente',
         'cadastroRapido' => 'aCliente',
+        'verificarOutraEmpresa' => 'aCliente',
         'editar' => 'eCliente',
         'visualizar' => 'vCliente',
         'excluir' => 'dCliente',

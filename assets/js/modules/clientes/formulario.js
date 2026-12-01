@@ -14,6 +14,7 @@
 // campo (CEP ou CPF/CNPJ), como os erros de validação; o sucesso do CNPJ mostra um toast.
 
 import { mostrarErroDoCampo } from '../../lib/formulario.js';
+import { post } from '../../lib/http.js';
 import { formatarCep, formatarTelefone, somenteDigitos } from '../../lib/mascaras.js';
 import { mostrarToast } from '../../lib/toast.js';
 
@@ -195,6 +196,122 @@ export async function consultarCnpj(cnpj, buscar = fetch, tempoLimite = TEMPO_LI
     throw erro;
 }
 
+const emailValido = (valor) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(valor ?? '').trim());
+const documentoLimpo = (valor) => String(valor ?? '').replace(/[^A-Za-z0-9]/g, '');
+const documentoPronto = (valor) => {
+    const tam = documentoLimpo(valor).length;
+    return tam === 11 || tam === 14;
+};
+
+/**
+ * Verifica no servidor se o CPF/CNPJ ou e-mail já pertence a um cliente
+ * cadastrado em outra oficina, exibindo aviso e dispensando o campo senha.
+ */
+export function ligarVerificacaoOutraEmpresa(formulario, raiz = formulario, enviarPost = post) {
+    const urlVerificar = formulario.dataset.urlVerificarOutraEmpresa;
+    const aviso = raiz.querySelector('[data-aviso-outra-empresa]');
+    if (!urlVerificar || !aviso) {
+        return { reiniciar: () => {}, verificar: () => {} };
+    }
+
+    const textoAviso = aviso.querySelector('[data-aviso-outra-empresa-texto]');
+    const campoDocumento = formulario.elements.namedItem('documento');
+    const campoEmail = formulario.elements.namedItem('email');
+    const campoSenha = formulario.elements.namedItem('senha');
+
+    let temporizador = null;
+    let ultimaChave = '';
+    let sequencia = 0;
+
+    const aplicarEstado = (dados) => {
+        const existe = Boolean(dados?.existe_outra_empresa);
+        aviso.classList.toggle('hidden', !existe);
+
+        if (existe && textoAviso) {
+            const emailAtual = String(campoEmail?.value ?? '').trim();
+            const precisaEmail = !dados.encontrado_por_email && Boolean(dados.outra_empresa_tem_email) && emailAtual === '';
+
+            if (campoSenha) {
+                textoAviso.textContent = precisaEmail
+                    ? 'Este CPF/CNPJ já possui cadastro em outra oficina. Não é necessário preencher o campo senha — informe o mesmo e-mail já utilizado pelo cliente para manter o acesso unificado na Área do Cliente.'
+                    : 'Este cliente já possui cadastro em outra oficina na plataforma. Não é necessário preencher o campo senha — ele continuará entrando na Área do Cliente com a senha atual.';
+            } else {
+                textoAviso.textContent = precisaEmail
+                    ? 'Este CPF/CNPJ já possui cadastro em outra oficina. Informe o mesmo e-mail já utilizado pelo cliente; a senha atual dele será mantida automaticamente.'
+                    : 'Este cliente já possui cadastro em outra oficina na plataforma. A senha atual dele será mantida automaticamente.';
+            }
+        }
+
+        if (campoSenha) {
+            if (existe) {
+                campoSenha.value = '';
+                campoSenha.disabled = true;
+                mostrarErroDoCampo(campoSenha, '');
+            } else {
+                campoSenha.disabled = false;
+            }
+        }
+    };
+
+    const executar = async (emailEnviar, docEnviar, chave) => {
+        const seqAtual = ++sequencia;
+        ultimaChave = chave;
+
+        try {
+            const resposta = await enviarPost(urlVerificar, { email: emailEnviar, documento: docEnviar });
+            if (seqAtual !== sequencia) {
+                return;
+            }
+            aplicarEstado(resposta);
+        } catch {
+            // Falha momentânea de rede não deve bloquear o formulário.
+        }
+    };
+
+    const verificar = (imediato = false) => {
+        clearTimeout(temporizador);
+
+        const emailCru = String(campoEmail?.value ?? '').trim();
+        const docCru = String(campoDocumento?.value ?? '').trim();
+        const emailEnviar = emailValido(emailCru) ? emailCru : '';
+        const docEnviar = documentoPronto(docCru) ? docCru : '';
+
+        if (!emailEnviar && !docEnviar) {
+            ultimaChave = '';
+            sequencia++;
+            aplicarEstado({ existe_outra_empresa: false });
+            return;
+        }
+
+        const chave = `${emailEnviar.toLowerCase()}|${documentoLimpo(docEnviar)}`;
+        if (chave === ultimaChave) {
+            return;
+        }
+
+        if (imediato) {
+            executar(emailEnviar, docEnviar, chave);
+        } else {
+            temporizador = setTimeout(() => executar(emailEnviar, docEnviar, chave), 350);
+        }
+    };
+
+    campoDocumento?.addEventListener('input', () => verificar(false));
+    campoDocumento?.addEventListener('blur', () => verificar(true));
+    campoEmail?.addEventListener('input', () => verificar(false));
+    campoEmail?.addEventListener('blur', () => verificar(true));
+    campoEmail?.addEventListener('change', () => verificar(true));
+
+    return {
+        verificar,
+        reiniciar: () => {
+            clearTimeout(temporizador);
+            ultimaChave = '';
+            sequencia++;
+            aplicarEstado({ existe_outra_empresa: false });
+        },
+    };
+}
+
 /**
  * Liga a busca de CEP (campo cep) e o botão [data-buscar-cnpj] ao formulário.
  * Os campos vêm de formulario.elements (inclui os ligados por form="id"); o
@@ -206,6 +323,7 @@ export function ligarBuscas(formulario, raiz = formulario) {
     const cep = formulario.elements.namedItem('cep');
     const documento = formulario.elements.namedItem('documento');
     const botaoCnpj = raiz.querySelector('[data-buscar-cnpj]');
+    const verificacao = ligarVerificacaoOutraEmpresa(formulario, raiz);
     let ultimoCep = somenteDigitos(cep?.value);
 
     cep?.addEventListener('input', async () => {
@@ -257,6 +375,7 @@ export function ligarBuscas(formulario, raiz = formulario) {
 
             mostrarErroDoCampo(documento, '');
             const preenchidos = preencherSobrescrevendo(formulario, dados);
+            verificacao.verificar(true);
             mostrarToast({
                 variante: 'success',
                 mensagem: preenchidos ? `${preenchidos} campos preenchidos com os dados da Receita. Confira antes de salvar.` : 'Os campos já estavam preenchidos; nada foi alterado.',
@@ -270,7 +389,13 @@ export function ligarBuscas(formulario, raiz = formulario) {
     });
 
     // Depois de limpar o formulário, o mesmo CEP precisa poder ser buscado de novo.
-    return { reiniciar: () => { ultimoCep = ''; } };
+    return {
+        verificar: (imediato = false) => verificacao.verificar(imediato),
+        reiniciar: () => {
+            ultimoCep = '';
+            verificacao.reiniciar();
+        },
+    };
 }
 
 // O <form> já leva o módulo formulario/padrao; este fica num wrapper em volta.

@@ -19,6 +19,14 @@
 $editando = $cliente !== null;
 $erroGeral = $erros['_geral'] ?? null;
 $errosDeCampo = array_diff_key($erros, ['_geral' => true]);
+$existeOutraEmpresa = ! $editando && ! empty($outraEmpresa['existe']);
+$precisaEmailUnificado = $existeOutraEmpresa
+    && empty($outraEmpresa['encontrado_por_email'])
+    && ! empty($outraEmpresa['outra_empresa_tem_email'])
+    && trim((string) ($valores['email'] ?? '')) === '';
+$mensagemOutraEmpresa = $precisaEmailUnificado
+    ? 'Este CPF/CNPJ já possui cadastro em outra oficina. Não é necessário preencher o campo senha — informe o mesmo e-mail já utilizado pelo cliente para manter o acesso unificado na Área do Cliente.'
+    : 'Este cliente já possui cadastro em outra oficina na plataforma. Não é necessário preencher o campo senha — ele continuará entrando na Área do Cliente com a senha atual.';
 
 // Props do input com o valor e o erro do campo, para component('input', $campo(...)).
 $campo = static fn (string $nome, array $props) => $props + [
@@ -42,7 +50,7 @@ $grade = 'mt-4 grid gap-4 sm:grid-cols-2';
         <?= component('alert', ['variant' => 'danger', 'message' => count($errosDeCampo) === 1 ? 'Confira o campo destacado.' : 'Confira os ' . count($errosDeCampo) . ' campos destacados.']) ?>
     <?php } ?>
 
-    <form method="post" action="<?= e(current_url()) ?>" novalidate class="flex flex-col gap-4" <?= js_module('formulario/padrao') ?>>
+    <form method="post" action="<?= e(current_url()) ?>" novalidate class="flex flex-col gap-4" <?= $editando ? '' : 'data-url-verificar-outra-empresa="' . e(site_url('clientes/verificarOutraEmpresa')) . '"' ?> <?= js_module('formulario/padrao') ?>>
         <input type="hidden" name="<?= e($this->security->get_csrf_token_name()) ?>" value="<?= e($this->security->get_csrf_hash()) ?>">
 
         <section class="<?= e($caixa) ?>" aria-labelledby="secao-identificacao">
@@ -117,12 +125,22 @@ $grade = 'mt-4 grid gap-4 sm:grid-cols-2';
         <section class="<?= e($caixa) ?>" aria-labelledby="secao-acesso">
             <h2 id="secao-acesso" class="text-heading-sm text-text">Área do cliente</h2>
             <p class="mt-0.5 text-caption text-muted">Acesso do cliente para acompanhar ordens de serviço, compras e cobranças.</p>
+            <?php if (! $editando) { ?>
+                <div data-aviso-outra-empresa class="<?= $existeOutraEmpresa ? 'mt-4' : 'hidden mt-4' ?>">
+                    <?= component('alert', [
+                        'variant' => 'info',
+                        'title' => 'Cliente já cadastrado em outra oficina',
+                        'message' => new HtmlSeguro('<span data-aviso-outra-empresa-texto>' . e($mensagemOutraEmpresa) . '</span>'),
+                    ]) ?>
+                </div>
+            <?php } ?>
             <div class="<?= e($grade) ?>">
                 <?= component('input', [
                     'name' => 'senha',
                     'label' => 'Senha',
                     'type' => 'password',
                     'autocomplete' => 'new-password',
+                    'disabled' => $existeOutraEmpresa,
                     'error' => $errosDeCampo['senha'] ?? null,
                     'help' => $editando ? 'Deixe em branco para manter a senha atual.' : 'Sem senha, o acesso usa o CPF ou CNPJ, só os números.',
                 ]) ?>

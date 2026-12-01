@@ -110,8 +110,17 @@ class Clientes extends MY_Controller
             }
         }
 
+        $valores = clienteValoresDoFormulario($this->input->method() === 'post' ? $this->input->post() : null, $cliente);
         $this->data['cliente'] = $cliente;
-        $this->data['valores'] = clienteValoresDoFormulario($this->input->method() === 'post' ? $this->input->post() : null, $cliente);
+        $this->data['valores'] = $valores;
+        $this->data['outraEmpresa'] = $cliente === null
+            ? $this->resumoOutraEmpresa((string) ($valores['email'] ?? ''), (string) ($valores['documento'] ?? ''))
+            : [
+                'existe' => false,
+                'encontrado_por_email' => false,
+                'encontrado_por_documento' => false,
+                'outra_empresa_tem_email' => false,
+            ];
         $this->data['erros'] = $erros;
         $this->data['view'] = 'clientes/formulario';
 
@@ -149,19 +158,14 @@ class Clientes extends MY_Controller
         $dados = clienteDadosDoFormulario($post, $cliente === null);
         $dados['empresa_id'] = empresa_ativa_id();
 
-        // Se for um novo cliente e não foi digitada senha manual, verifica se já existe
-        // cadastro em outra empresa com o mesmo e-mail ou documento para manter a mesma senha.
-        if ($cliente === null && empty($post['senha'])) {
-            $clienteExistente = $this->db
-                ->group_start()
-                    ->where('email', $dados['email'])
-                    ->or_where('documento', $dados['documento'])
-                ->group_end()
-                ->where('senha !=', '')
-                ->order_by('idClientes', 'desc')
-                ->limit(1)
-                ->get('clientes')
-                ->row();
+        // Se for um novo cliente, verifica se já existe cadastro em outra empresa
+        // com o mesmo e-mail ou documento para manter a mesma senha de acesso.
+        if ($cliente === null) {
+            $clienteExistente = $this->clientes_model->buscarReferenciaOutraEmpresa(
+                $dados['email'] ?? '',
+                $dados['documento'] ?? '',
+                (int) $dados['empresa_id']
+            );
 
             if ($clienteExistente && ! empty($clienteExistente->senha)) {
                 $dados['senha'] = $clienteExistente->senha;
@@ -226,6 +230,79 @@ class Clientes extends MY_Controller
                 'detalhe' => implode(' · ', array_filter([(string) $cliente->documento, (string) ($cliente->celular ?: $cliente->telefone)], static fn ($v) => $v !== '')),
             ],
         ]);
+    }
+
+    /**
+     * Endpoint AJAX usado no formulário de novo cliente para avisar quando o
+     * e-mail ou CPF/CNPJ já possui cadastro em outra oficina da plataforma,
+     * dispensando o preenchimento de uma nova senha.
+     */
+    public function verificarOutraEmpresa()
+    {
+        if (! $this->permission->checkPermission($this->session->userdata('permissao'), 'aCliente')) {
+            $this->responderJson(403, ['result' => false, 'message' => 'Você não tem permissão para adicionar clientes.']);
+
+            return;
+        }
+
+        if ($this->input->method() !== 'post') {
+            $this->responderJson(405, ['result' => false, 'message' => 'Método não permitido.']);
+
+            return;
+        }
+
+        $email = trim((string) $this->input->post('email'));
+        $documento = trim((string) $this->input->post('documento'));
+        $resumo = $this->resumoOutraEmpresa($email, $documento);
+
+        $this->responderJson(200, [
+            'result' => true,
+            'existe_outra_empresa' => $resumo['existe'],
+            'encontrado_por_email' => $resumo['encontrado_por_email'],
+            'encontrado_por_documento' => $resumo['encontrado_por_documento'],
+            'outra_empresa_tem_email' => $resumo['outra_empresa_tem_email'],
+        ]);
+    }
+
+    /**
+     * Indica se já existe cadastro com senha em outra empresa para o e-mail
+     * ou CPF/CNPJ informados, sem expor dados cadastrais de outras oficinas.
+     *
+     * @return array{existe: bool, encontrado_por_email: bool, encontrado_por_documento: bool, outra_empresa_tem_email: bool}
+     */
+    private function resumoOutraEmpresa(string $email, string $documento): array
+    {
+        $email = trim($email);
+        $documento = trim($documento);
+        $docLimpo = (string) preg_replace('/[^A-Za-z0-9]/', '', $documento);
+
+        if ($email === '' && $docLimpo === '') {
+            return [
+                'existe' => false,
+                'encontrado_por_email' => false,
+                'encontrado_por_documento' => false,
+                'outra_empresa_tem_email' => false,
+            ];
+        }
+
+        $ref = $this->clientes_model->buscarReferenciaOutraEmpresa($email, $documento);
+        if (! $ref) {
+            return [
+                'existe' => false,
+                'encontrado_por_email' => false,
+                'encontrado_por_documento' => false,
+                'outra_empresa_tem_email' => false,
+            ];
+        }
+
+        $refDocLimpo = (string) preg_replace('/[^A-Za-z0-9]/', '', (string) ($ref->documento ?? ''));
+
+        return [
+            'existe' => true,
+            'encontrado_por_email' => $email !== '' && strcasecmp((string) ($ref->email ?? ''), $email) === 0,
+            'encontrado_por_documento' => $docLimpo !== '' && $refDocLimpo === $docLimpo,
+            'outra_empresa_tem_email' => trim((string) ($ref->email ?? '')) !== '',
+        ];
     }
 
     /** Resposta JSON dos endpoints do cadastro rápido. */
@@ -744,30 +821,10 @@ class Clientes extends MY_Controller
                     $substituidos++;
                 }
             } else {
-                $senhaHash = '';
-                if ($email !== '' || $documento !== '') {
-                    $this->db->group_start();
-                    if ($email !== '') {
-                        $this->db->where('email', $email);
-                    }
-                    if ($documento !== '') {
-                        if ($email !== '') {
-                            $this->db->or_where('documento', $documento);
-                        } else {
-                            $this->db->where('documento', $documento);
-                        }
-                    }
-                    $clienteOutraEmpresa = $this->db->group_end()
-                        ->where('senha !=', '')
-                        ->order_by('idClientes', 'desc')
-                        ->limit(1)
-                        ->get('clientes')
-                        ->row();
-
-                    if ($clienteOutraEmpresa && ! empty($clienteOutraEmpresa->senha)) {
-                        $senhaHash = $clienteOutraEmpresa->senha;
-                    }
-                }
+                $clienteOutraEmpresa = $this->clientes_model->buscarReferenciaOutraEmpresa($email, $documento, (int) $empresaId);
+                $senhaHash = ($clienteOutraEmpresa && ! empty($clienteOutraEmpresa->senha))
+                    ? (string) $clienteOutraEmpresa->senha
+                    : '';
 
                 if ($senhaHash === '') {
                     $senhaPadrao = $docLimpo !== '' ? $docLimpo : bin2hex(random_bytes(16));

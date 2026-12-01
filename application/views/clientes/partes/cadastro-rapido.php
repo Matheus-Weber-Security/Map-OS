@@ -21,7 +21,7 @@ $campo = static fn (string $nome, array $props) => $props + [
 $comForm = static fn (array $attrs) => ['form' => $idForm] + $attrs;
 ?>
 <div <?= js_module('clientes/cadastro-rapido') ?>>
-    <form id="<?= e($idForm) ?>" method="post" action="<?= e(site_url('clientes/cadastroRapido')) ?>" novalidate hidden>
+    <form id="<?= e($idForm) ?>" method="post" action="<?= e(site_url('clientes/cadastroRapido')) ?>" data-url-verificar-outra-empresa="<?= e(site_url('clientes/verificarOutraEmpresa')) ?>" novalidate hidden>
         <input type="hidden" name="<?= e($this->security->get_csrf_token_name()) ?>" value="<?= e($this->security->get_csrf_hash()) ?>">
     </form>
     <?= component('modal', [
@@ -87,6 +87,13 @@ $comForm = static fn (array $attrs) => ['form' => $idForm] + $attrs;
                 'placeholder' => '—',
                 'options' => array_combine(array_keys(ufsDoBrasil()), array_keys(ufsDoBrasil())),
                 'attrs' => $comForm([]),
+            ]),
+            new HtmlSeguro('</div>'),
+            new HtmlSeguro('<div data-aviso-outra-empresa class="hidden sm:col-span-2">'),
+            component('alert', [
+                'variant' => 'info',
+                'title' => 'Cliente já cadastrado em outra oficina',
+                'message' => new HtmlSeguro('<span data-aviso-outra-empresa-texto>Este cliente já possui cadastro em outra oficina na plataforma. A senha atual dele será mantida automaticamente.</span>'),
             ]),
             new HtmlSeguro('</div>'),
             new HtmlSeguro('<p class="text-caption text-muted sm:col-span-2">A senha da área do cliente começa com o CPF ou CNPJ, só os números. Nome e celular são obrigatórios.</p>'),

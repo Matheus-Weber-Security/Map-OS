@@ -366,4 +366,62 @@ class Clientes_model extends CI_Model
 
         return $query->num_rows() > 0;
     }
+
+    /**
+     * Busca o cadastro mais recente com senha definida em outra empresa
+     * pelo e-mail ou CPF/CNPJ normalizado, ignorando valores vazios.
+     * Prioriza correspondência por e-mail (identificador de login na Área do Cliente).
+     */
+    public function buscarReferenciaOutraEmpresa(?string $email, ?string $documento, ?int $empresaAtual = null): ?object
+    {
+        $email = trim((string) $email);
+        $documento = trim((string) $documento);
+        $docLimpo = (string) preg_replace('/[^A-Za-z0-9]/', '', $documento);
+
+        if ($email === '' && $docLimpo === '') {
+            return null;
+        }
+
+        $empresaAtual = $empresaAtual ?? empresa_ativa_id();
+        $temEmpresaId = $this->db->field_exists('empresa_id', 'clientes');
+
+        $consultar = function (callable $filtro) use ($empresaAtual, $temEmpresaId): ?object {
+            $this->db->select('idClientes, empresa_id, email, documento, senha');
+            $this->db->from('clientes');
+            if ($temEmpresaId) {
+                $this->db->where('empresa_id !=', $empresaAtual);
+            }
+            $this->db->where('senha !=', '');
+            $this->db->where('senha IS NOT NULL', null, false);
+            $filtro($this->db);
+            $this->db->order_by('idClientes', 'desc');
+            $this->db->limit(1);
+
+            return $this->db->get()->row() ?: null;
+        };
+
+        if ($email !== '') {
+            $porEmail = $consultar(static function ($db) use ($email): void {
+                $db->where('email', $email);
+            });
+            if ($porEmail !== null) {
+                return $porEmail;
+            }
+        }
+
+        if ($docLimpo !== '') {
+            return $consultar(static function ($db) use ($documento, $docLimpo): void {
+                $db->group_start();
+                if ($documento !== '') {
+                    $db->where('documento', $documento);
+                }
+                if ($docLimpo !== $documento) {
+                    $db->or_where('REPLACE(REPLACE(REPLACE(REPLACE(documento, ".", ""), "-", ""), "/", ""), " ", "") =', $docLimpo);
+                }
+                $db->group_end();
+            });
+        }
+
+        return null;
+    }
 }

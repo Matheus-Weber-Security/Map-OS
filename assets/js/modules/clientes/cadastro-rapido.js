@@ -86,6 +86,9 @@ export default function iniciar(raiz, { post = postPadrao, doc = document } = {}
             const campo = formulario.elements.namedItem(alvo);
             campo.value = evento.detail.texto.trim();
             aplicarMascara(campo);
+            if (alvo === 'documento') {
+                buscas.verificar?.(true);
+            }
         }
         // O foco vai para o campo que o texto digitado não preencheu.
         formulario.elements.namedItem(alvo === 'nomeCliente' ? 'documento' : 'nomeCliente')?.focus();
